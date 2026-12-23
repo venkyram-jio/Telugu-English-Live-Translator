@@ -65,7 +65,7 @@ class MainActivity : Activity() {
 
     private fun buildScreen() {
         val rootScroll = ScrollView(this).apply {
-            fillViewport = true
+            setFillViewport(true)
             setBackgroundColor(Color.rgb(245, 247, 251))
         }
 
