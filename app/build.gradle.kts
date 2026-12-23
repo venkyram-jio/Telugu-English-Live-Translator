@@ -1,0 +1,15 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+android {
+    namespace = "com.ramana.teluguenglish"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "com.ramana.teluguenglish"
+        minSdk = 24
+        targetSdk = 28
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+}
