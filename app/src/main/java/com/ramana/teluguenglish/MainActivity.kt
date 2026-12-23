@@ -1,4 +1,3 @@
-
 package com.ramana.teluguenglish
 
 import android.Manifest
@@ -9,446 +8,481 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.google.mlkit.nl.translate.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
 
 class MainActivity : Activity() {
 
-    private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var recognizer: SpeechRecognizer? = null
+    private var translator: Translator? = null
 
-    private lateinit var source: TextView
-    private lateinit var output: TextView
-    private lateinit var status: TextView
-    private lateinit var startButton: Button
-    private lateinit var copyTeluguButton: Button
-    private lateinit var copyEnglishButton: Button
+    private lateinit var statusText: TextView
+    private lateinit var teluguEditor: EditText
+    private lateinit var englishEditor: EditText
+    private lateinit var listenButton: Button
+    private lateinit var translateButton: Button
 
     private var listening = false
-    private var restarting = false
-    private var finalTranscript = StringBuilder()
-
-    private val englishPlaceholder =
-        "English translation will appear here once translation is integrated."
+    private var restartPending = false
+    private var translating = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        buildScreen()
 
-        buildUi()
-
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO), 7
-            )
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
         }
 
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Speech recognition is unavailable on this phone."
-            startButton.isEnabled = false
+            statusText.text = "Speech recognition is not available on this phone."
+            listenButton.isEnabled = false
         }
     }
 
-    private fun buildUi() {
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    private fun buildScreen() {
+        val rootScroll = ScrollView(this).apply {
+            fillViewport = true
             setBackgroundColor(Color.rgb(245, 247, 251))
         }
 
-        val scroll = ScrollView(this)
-
-        val content = LinearLayout(this).apply {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(22, 30, 22, 24)
+            setPadding(dp(20), dp(26), dp(20), dp(28))
         }
 
-        val heading = TextView(this).apply {
-            text = "Telugu → English"
+        val title = TextView(this).apply {
+            text = "Telugu  →  English"
             textSize = 29f
-            setTextColor(Color.rgb(24, 43, 78))
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.rgb(22, 42, 76))
+            setTypeface(null, Typeface.BOLD)
         }
-
         val subtitle = TextView(this).apply {
-            text = "Live Speech Translator"
-            textSize = 15f
+            text = "Speak, edit, translate and copy your text"
+            textSize = 14f
             setTextColor(Color.rgb(100, 116, 139))
-            setPadding(0, 5, 0, 22)
+            setPadding(0, dp(5), 0, dp(18))
         }
 
-        status = TextView(this).apply {
-            text = "Ready to listen"
+        statusText = TextView(this).apply {
+            text = "Ready"
             textSize = 14f
             setTextColor(Color.rgb(37, 99, 235))
-            setPadding(0, 0, 0, 14)
+            setPadding(0, 0, 0, dp(10))
         }
 
-        startButton = Button(this).apply {
-            text = "START LISTENING"
-            textSize = 15f
-            isAllCaps = false
-            setOnClickListener {
-                if (listening) stopListening() else startListening()
-            }
+        listenButton = actionButton("🎙  START LISTENING") {
+            if (listening) stopListening() else startListening()
         }
+        page.addView(title)
+        page.addView(subtitle)
+        page.addView(statusText)
+        page.addView(listenButton, matchWidth())
 
-        val teluguCard = createCard()
+        val teluguCard = card()
+        teluguCard.addView(sectionHeading("TELUGU TEXT  ·  EDITABLE", Color.rgb(37, 99, 235)))
+        teluguEditor = documentEditor("Your Telugu speech or typed text will appear here…")
+        teluguCard.addView(teluguEditor, matchWidth())
 
-        val teluguTitle = TextView(this).apply {
-            text = "TELUGU SPEECH"
-            textSize = 13f
-            setTextColor(Color.rgb(37, 99, 235))
-            setTypeface(null, android.graphics.Typeface.BOLD)
+        val teluguActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        teluguActions.addView(actionButton("NEW PARAGRAPH") { insertParagraph() }, weightedButtonParams())
+        teluguActions.addView(actionButton("COPY TELUGU") { copyText(teluguEditor.text.toString(), "Telugu text") }, weightedButtonParams())
+        teluguActions.addView(actionButton("CLEAR") { teluguEditor.text.clear() }, weightedButtonParams())
+        teluguCard.addView(teluguActions)
+        page.addView(teluguCard)
 
-        source = TextView(this).apply {
-            text = "Your Telugu speech will appear here..."
-            textSize = 20f
-            setTextColor(Color.rgb(30, 41, 59))
-            setPadding(0, 15, 0, 12)
-            setTextIsSelectable(true)
-        }
-
-        copyTeluguButton = Button(this).apply {
-            text = "COPY TELUGU"
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener {
-                copyText(source.text.toString(), "Telugu text")
-            }
-        }
-
-        teluguCard.addView(teluguTitle)
-        teluguCard.addView(source)
-        teluguCard.addView(copyTeluguButton)
-
-        val englishCard = createCard()
-
-        val englishTitle = TextView(this).apply {
-            text = "ENGLISH TRANSLATION"
-            textSize = 13f
-            setTextColor(Color.rgb(16, 145, 105))
-            setTypeface(null, android.graphics.Typeface.BOLD)
-        }
-
-        output = TextView(this).apply {
-            text = englishPlaceholder
-            textSize = 20f
-            setTextColor(Color.rgb(30, 41, 59))
-            setPadding(0, 15, 0, 12)
-            setTextIsSelectable(true)
-        }
-
-        copyEnglishButton = Button(this).apply {
-            text = "COPY ENGLISH"
-            isAllCaps = false
-            isEnabled = false
-            setOnClickListener {
-                copyText(output.text.toString(), "English text")
-            }
-        }
-
-        englishCard.addView(englishTitle)
-        englishCard.addView(output)
-        englishCard.addView(copyEnglishButton)
-
-        val information = TextView(this).apply {
-            text = "Tip: Speak clearly and pause naturally. Listening will automatically resume after short recognition pauses."
-            textSize = 13f
+        translateButton = actionButton("TRANSLATE TO ENGLISH") { translateDocument() }
+        val translateNote = TextView(this).apply {
+            text = "First use downloads the Telugu–English model over Wi‑Fi. After it is downloaded, text translation runs on this phone without internet."
+            textSize = 12f
             setTextColor(Color.rgb(100, 116, 139))
-            setPadding(4, 18, 4, 10)
+            setPadding(dp(3), dp(7), dp(3), dp(2))
         }
+        page.addView(translateButton, matchWidth().apply { topMargin = dp(14) })
+        page.addView(translateNote)
 
-        val footer = TextView(this).apply {
-            text = "TELUGU ENGLISH TRANSLATOR • PROTOTYPE"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(148, 163, 184))
-            setPadding(0, 24, 0, 10)
+        val englishCard = card()
+        englishCard.addView(sectionHeading("ENGLISH TRANSLATION  ·  EDITABLE", Color.rgb(5, 135, 100)))
+        englishEditor = documentEditor("Your English translation will appear here…")
+        englishCard.addView(englishEditor, matchWidth())
+
+        val englishActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
+        englishActions.addView(actionButton("COPY ENGLISH") { copyText(englishEditor.text.toString(), "English text") }, weightedButtonParams())
+        englishActions.addView(actionButton("SHARE ENGLISH") { shareText(englishEditor.text.toString()) }, weightedButtonParams())
+        englishActions.addView(actionButton("CLEAR") { englishEditor.text.clear() }, weightedButtonParams())
+        englishCard.addView(englishActions)
+        page.addView(englishCard)
 
-        content.addView(heading)
-        content.addView(subtitle)
-        content.addView(status)
-        content.addView(startButton)
-        content.addView(teluguCard)
-        content.addView(englishCard)
-        content.addView(information)
-        content.addView(footer)
+        val note = TextView(this).apply {
+            text = "You can tap inside either text box to correct words, add paragraphs, or rewrite sentences. Speech recognition uses the Android speech service; its offline availability depends on the speech service installed on your phone."
+            textSize = 12f
+            setTextColor(Color.rgb(100, 116, 139))
+            setPadding(dp(3), dp(17), dp(3), dp(5))
+        }
+        page.addView(note)
 
-        scroll.addView(content)
-        root.addView(scroll)
-
-        setContentView(root)
+        rootScroll.addView(page)
+        setContentView(rootScroll)
     }
 
-    private fun createCard(): LinearLayout {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20, 20, 20, 16)
-            setBackgroundColor(Color.WHITE)
+    private fun card(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(14))
+        background = rounded(Color.WHITE, 16, Color.rgb(226, 232, 240))
+        elevation = dp(2).toFloat()
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(18) }
+    }
 
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+    private fun sectionHeading(label: String, color: Int): TextView = TextView(this).apply {
+        text = label
+        textSize = 12f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(color)
+        setPadding(0, 0, 0, dp(10))
+    }
 
-            params.setMargins(0, 20, 0, 0)
-            layoutParams = params
-            elevation = 3f
+    private fun documentEditor(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        textSize = 18f
+        setTextColor(Color.rgb(30, 41, 59))
+        setHintTextColor(Color.rgb(148, 163, 184))
+        inputType = InputType.TYPE_CLASS_TEXT or
+            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        gravity = Gravity.TOP or Gravity.START
+        minLines = 7
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        background = rounded(Color.rgb(250, 251, 253), 10, Color.rgb(226, 232, 240))
+        isVerticalScrollBarEnabled = true
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+    }
+
+    private fun actionButton(label: String, action: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 12f
+        setOnClickListener { action() }
+    }
+
+    private fun matchWidth(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
+
+    private fun weightedButtonParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        0,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+        1f
+    ).apply {
+        marginEnd = dp(4)
+        topMargin = dp(8)
+    }
+
+    private fun rounded(fill: Int, radiusDp: Int, stroke: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1), stroke)
         }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun insertParagraph() {
+        val current = teluguEditor.text
+        if (current.isNotEmpty() && !current.endsWith("\n\n")) {
+            current.append(if (current.endsWith("\n")) "\n" else "\n\n")
+        }
+        teluguEditor.requestFocus()
+        teluguEditor.setSelection(teluguEditor.text.length)
     }
 
     private fun copyText(text: String, label: String) {
-        if (text.isBlank()) return
+        if (text.isBlank()) {
+            Toast.makeText(this, "There is no text to copy.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        Toast.makeText(this, "$label copied", Toast.LENGTH_SHORT).show()
+    }
 
-        val clipboard =
-            getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-
-        clipboard.setPrimaryClip(
-            ClipData.newPlainText(label, text)
-        )
-
-        Toast.makeText(
-            this,
-            "$label copied!",
-            Toast.LENGTH_SHORT
-        ).show()
+    private fun shareText(text: String) {
+        if (text.isBlank()) {
+            Toast.makeText(this, "There is no English text to share.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        startActivity(Intent.createChooser(sendIntent, "Share English text"))
     }
 
     private fun startListening() {
-
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                arrayOf(Manifest.permission.RECORD_AUDIO), 7
-            )
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MICROPHONE)
             return
         }
-
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            status.text = "Speech recognition service unavailable."
+            statusText.text = "Speech recognition is unavailable."
             return
         }
-
-        finalTranscript.clear()
-        source.text = "Listening for Telugu speech..."
-        copyTeluguButton.isEnabled = false
 
         listening = true
-        startButton.text = "STOP LISTENING"
-        status.text = "Listening..."
-
+        restartPending = false
+        listenButton.text = "STOP LISTENING"
+        statusText.text = "Starting microphone…"
         createRecognizer()
         beginRecognition()
     }
 
     private fun createRecognizer() {
-
         recognizer?.destroy()
-
         recognizer = SpeechRecognizer.createSpeechRecognizer(this)
-
-        recognizer?.setRecognitionListener(
-            object : RecognitionListener {
-
-                override fun onReadyForSpeech(params: Bundle?) {
-                    status.text = "Listening... Speak in Telugu"
-                    restarting = false
-                }
-
-                override fun onBeginningOfSpeech() {
-                    status.text = "Recognizing your speech..."
-                }
-
-                override fun onRmsChanged(rmsdB: Float) {}
-
-                override fun onBufferReceived(buffer: ByteArray?) {}
-
-                override fun onEndOfSpeech() {
-                    status.text = "Processing speech..."
-                }
-
-                override fun onError(error: Int) {
-
-                    if (!listening) return
-
-                    // Error 6 = speech timeout
-                    // Error 7 = no matching speech detected
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    ) {
-                        status.text = "Waiting for your next sentence..."
-                        scheduleRestart(600)
-                    } else {
-                        listening = false
-                        startButton.text = "START LISTENING"
-
-                        status.text = when (error) {
-                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                                "Microphone permission is required."
-                            SpeechRecognizer.ERROR_AUDIO ->
-                                "Audio error. Please try again."
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                                "Network recognition error. Check your connection."
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-                                "Recognizer busy. Please start again."
-                            else ->
-                                "Recognition error ($error). Tap Start to retry."
-                        }
-                    }
-                }
-
-                override fun onResults(results: Bundle?) {
-                    val words = results
-                        ?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-                        ?.firstOrNull()
-
-                    if (!words.isNullOrBlank()) {
-                        if (finalTranscript.isNotEmpty()) {
-                            finalTranscript.append(" ")
-                        }
-
-                        finalTranscript.append(words)
-                        source.text = finalTranscript.toString()
-                        copyTeluguButton.isEnabled = true
-                    }
-
-                    if (listening) {
-                        scheduleRestart(500)
-                    }
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val words = partialResults
-                        ?.getStringArrayList(
-                            SpeechRecognizer.RESULTS_RECOGNITION
-                        )
-                        ?.firstOrNull()
-
-                    if (!words.isNullOrBlank()) {
-                        val previous = finalTranscript.toString()
-
-                        source.text = if (previous.isBlank()) {
-                            words
-                        } else {
-                            "$previous $words"
-                        }
-                    }
-                }
-
-                override fun onEvent(
-                    eventType: Int,
-                    params: Bundle?
-                ) {}
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                statusText.text = "Listening… Speak in Telugu"
+                restartPending = false
             }
-        )
+
+            override fun onBeginningOfSpeech() {
+                statusText.text = "Hearing your speech…"
+            }
+
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                statusText.text = "Processing this sentence…"
+            }
+
+            override fun onError(error: Int) {
+                if (!listening) return
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH,
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                        statusText.text = "No speech detected. Listening again…"
+                        scheduleRecognitionRestart(700)
+                    }
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
+                        statusText.text = "Restarting speech service…"
+                        scheduleRecognitionRestart(1200)
+                    }
+                    else -> {
+                        listening = false
+                        listenButton.text = "🎙  START LISTENING"
+                        statusText.text = when (error) {
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                            SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error. Please try again."
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech service network error. Check your connection."
+                            else -> "Speech recognition stopped (code $error). Tap Start to retry."
+                        }
+                    }
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                val words = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!words.isNullOrBlank()) appendRecognizedText(words)
+                if (listening) scheduleRecognitionRestart(450)
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val preview = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                statusText.text = if (preview.isNullOrBlank()) {
+                    "Listening…"
+                } else {
+                    "Hearing: $preview"
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+    }
+
+    private fun appendRecognizedText(words: String) {
+        val current = teluguEditor.text.toString()
+        val last = current.trimEnd().lastOrNull()
+        val separator = when {
+            current.isBlank() -> ""
+            current.endsWith("\n") -> ""
+            last == '.' || last == '!' || last == '?' || last == '।' -> "\n\n"
+            else -> " "
+        }
+        teluguEditor.append(separator + words.trim())
+        teluguEditor.setSelection(teluguEditor.text.length)
     }
 
     private fun beginRecognition() {
-
         if (!listening) return
-
-        val intent = Intent(
-            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
-        ).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                "te-IN"
-            )
-
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                "te-IN"
-            )
-
-            putExtra(
-                RecognizerIntent.EXTRA_PARTIAL_RESULTS,
-                true
-            )
-
-            putExtra(
-                RecognizerIntent.EXTRA_MAX_RESULTS,
-                1
-            )
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "te-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "te-IN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
-
         try {
             recognizer?.startListening(intent)
-        } catch (e: Exception) {
-            listening = false
-            startButton.text = "START LISTENING"
-            status.text = "Could not start listening. Please retry."
+        } catch (_: Exception) {
+            statusText.text = "Could not restart microphone. Trying again…"
+            scheduleRecognitionRestart(1000)
         }
     }
 
-    private fun scheduleRestart(delay: Long) {
-
-        if (!listening || restarting) return
-
-        restarting = true
-
+    private fun scheduleRecognitionRestart(delayMs: Long) {
+        if (!listening || restartPending) return
+        restartPending = true
         handler.postDelayed({
-
-            restarting = false
-
+            restartPending = false
             if (listening) {
+                try { recognizer?.cancel() } catch (_: Exception) {}
                 beginRecognition()
             }
-
-        }, delay)
+        }, delayMs)
     }
 
     private fun stopListening() {
-
         listening = false
-        restarting = false
-
+        restartPending = false
         handler.removeCallbacksAndMessages(null)
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        listenButton.text = "🎙  START LISTENING"
+        statusText.text = "Recording stopped. Your Telugu document is editable."
+    }
 
-        try {
-            recognizer?.cancel()
-        } catch (_: Exception) {}
+    private fun translateDocument() {
+        val fullText = teluguEditor.text.toString().trim()
+        if (fullText.isBlank()) {
+            Toast.makeText(this, "Enter or record Telugu text first.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (translating) return
 
-        startButton.text = "START LISTENING"
-        status.text = "Recording stopped"
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(TranslateLanguage.TELUGU)
+            .setTargetLanguage(TranslateLanguage.ENGLISH)
+            .build()
+        val activeTranslator = translator ?: Translation.getClient(options).also { translator = it }
 
-        if (finalTranscript.isNotEmpty()) {
-            source.text = finalTranscript.toString()
-            copyTeluguButton.isEnabled = true
+        translating = true
+        translateButton.isEnabled = false
+        statusText.text = "Checking Telugu–English model. First download needs Wi‑Fi…"
+
+        val conditions = DownloadConditions.Builder().requireWifi().build()
+        activeTranslator.downloadModelIfNeeded(conditions)
+            .addOnSuccessListener {
+                if (isFinishing || isDestroyed) return@addOnSuccessListener
+                statusText.text = "Translating your document on this phone…"
+                val paragraphs = fullText
+                    .split(Regex("\\n\\s*\\n"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                translateParagraphAt(activeTranslator, paragraphs, 0, mutableListOf())
+            }
+            .addOnFailureListener { error ->
+                finishTranslationWithError(
+                    "Could not download the translation model. Connect to Wi‑Fi and try again. (${error.localizedMessage ?: "download error"})"
+                )
+            }
+    }
+
+    private fun translateParagraphAt(
+        activeTranslator: Translator,
+        paragraphs: List<String>,
+        index: Int,
+        translated: MutableList<String>
+    ) {
+        if (isFinishing || isDestroyed) return
+        if (index >= paragraphs.size) {
+            englishEditor.setText(translated.joinToString("\n\n"))
+            englishEditor.setSelection(englishEditor.text.length)
+            translating = false
+            translateButton.isEnabled = true
+            statusText.text = "Translation complete. You can edit or copy the English text."
+            return
+        }
+
+        activeTranslator.translate(paragraphs[index])
+            .addOnSuccessListener { result ->
+                translated.add(result)
+                translateParagraphAt(activeTranslator, paragraphs, index + 1, translated)
+            }
+            .addOnFailureListener { error ->
+                finishTranslationWithError(
+                    "Translation failed: ${error.localizedMessage ?: "unknown error"}"
+                )
+            }
+    }
+
+    private fun finishTranslationWithError(message: String) {
+        translating = false
+        translateButton.isEnabled = true
+        statusText.text = message
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_MICROPHONE &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            statusText.text = "Microphone permission granted. Tap Start Listening."
         }
     }
 
     override fun onDestroy() {
-
         listening = false
         handler.removeCallbacksAndMessages(null)
-
-        recognizer?.destroy()
+        try { recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
-
+        try { translator?.close() } catch (_: Exception) {}
+        translator = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_MICROPHONE = 7
     }
 }
