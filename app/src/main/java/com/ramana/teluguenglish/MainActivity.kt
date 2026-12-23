@@ -119,7 +119,7 @@ class MainActivity : Activity() {
             textSize = 20f
             setTextColor(Color.rgb(30, 41, 59))
             setPadding(0, 15, 0, 12)
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
 
         copyTeluguButton = Button(this).apply {
@@ -149,7 +149,7 @@ class MainActivity : Activity() {
             textSize = 20f
             setTextColor(Color.rgb(30, 41, 59))
             setPadding(0, 15, 0, 12)
-            textIsSelectable = true
+            setTextIsSelectable(true)
         }
 
         copyEnglishButton = Button(this).apply {
